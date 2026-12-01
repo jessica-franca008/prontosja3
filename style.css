@@ -2601,3 +2601,21 @@ body {
     background: none; border: none; color: var(--primary); font-size: 12px; font-weight: 600;
     cursor: pointer; padding: 0; font-family: inherit;
 }
+
+/* ========================================== */
+/* RASTREAMENTO DO ENTREGADOR (tela-21)       */
+/* ========================================== */
+.rastreio-status {
+    padding: 12px 16px;
+    background: #e0e7ff;
+    color: #4338ca;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: center;
+}
+.rastreio-mapa {
+    flex: 1;
+    width: 100%;
+    min-height: 300px;
+    z-index: 0;
+}
