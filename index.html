@@ -667,6 +667,11 @@
                             <span class="checkout-texto">
                                 <strong>Endereço de entrega</strong>
                                 <input id="checkout-endereco-input" class="detalhe-input" type="text" placeholder="Rua, número, bairro, cidade">
+                                <button type="button" onclick="usarMinhaLocalizacao()" style="margin-top:8px;display:flex;align-items:center;gap:6px;background:#eef2ff;color:#4338ca;border:none;padding:8px 12px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;width:fit-content;">
+                                    <span class="material-symbols-outlined" style="font-size:16px;">my_location</span>
+                                    Usar minha localização atual
+                                </button>
+                                <small id="checkout-loc-status" style="margin-top:6px;"></small>
                             </span>
                         </div>
                         <div class="checkout-linha">
@@ -1795,16 +1800,93 @@ function gerarPixCopiaECola({ chave, nome, cidade, valor, txid }) {
 // ==========================================
 
 let enderecoCheckout = '';
+let coordsCheckout = null;   // { lat, lng } do endereço de entrega (GPS ou buscado pelo texto)
+
+// ---- helpers de localização (usados no checkout e na entrega) ----
+function geoErroMsg(err) {
+    if (!window.isSecureContext) {
+        return 'A localização só funciona em site com HTTPS. Abra o app pelo endereço https:// do seu site.';
+    }
+    switch (err && err.code) {
+        case 1: return 'Permissão de localização negada. Toque no cadeado ao lado do endereço do site, permita "Localização" e tente de novo.';
+        case 2: return 'Não foi possível descobrir sua posição. Ligue o GPS do aparelho e tente de novo.';
+        case 3: return 'Demorou demais para obter a localização. Tente de novo em um lugar com melhor sinal.';
+        default: return (err && err.message) ? err.message : 'Erro ao obter a localização.';
+    }
+}
+
+function obterPosicaoAtual() {
+    return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) { reject({ code: 0, message: 'Este aparelho não suporta GPS.' }); return; }
+        navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+    });
+}
+
+async function enderecoPorCoordenadas(lat, lng) {
+    try {
+        const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&zoom=18&lat=${lat}&lon=${lng}`);
+        const j = await r.json();
+        const a = (j && j.address) || {};
+        const rua = a.road || a.pedestrian || a.residential || '';
+        const bairro = a.suburb || a.neighbourhood || a.quarter || '';
+        const cidade = a.city || a.town || a.village || a.municipality || '';
+        const partes = [rua && (a.house_number ? `${rua}, ${a.house_number}` : rua), bairro, cidade].filter(Boolean);
+        return partes.length ? partes.join(' - ') : ((j && j.display_name) || '');
+    } catch (e) { console.error(e); return ''; }
+}
+
+function mostrarStatusLocalizacao(msg, cor) {
+    const el = document.getElementById('checkout-loc-status');
+    if (!el) return;
+    el.textContent = msg || '';
+    el.style.color = cor || '';
+}
+
+window.usarMinhaLocalizacao = async function() {
+    const input = document.getElementById('checkout-endereco-input');
+    mostrarStatusLocalizacao('Obtendo sua localização... permita o acesso quando o navegador pedir.', '#6b7280');
+    try {
+        const pos = await obterPosicaoAtual();
+        const lat = pos.coords.latitude, lng = pos.coords.longitude;
+        coordsCheckout = { lat, lng };
+        const end = await enderecoPorCoordenadas(lat, lng);
+        if (input && end) input.value = end;          // você pode corrigir o número depois
+        mostrarStatusLocalizacao('✅ Localização confirmada (confira o número da casa).', '#10b981');
+    } catch (err) {
+        console.error(err);
+        mostrarStatusLocalizacao(geoErroMsg(err), '#dc2626');
+    }
+};
 
 window.preencherCheckout = async function() {
     const input = document.getElementById('checkout-endereco-input');
     const user = auth.currentUser;
     if (!input || !user) return;
+    coordsCheckout = null;
+    mostrarStatusLocalizacao('');
     try {
         const snap = await getDoc(doc(db, 'clientes', user.uid));
-        enderecoCheckout = snap.exists() ? (snap.data().localidade || '').trim() : '';
+        if (snap.exists()) {
+            const d = snap.data();
+            enderecoCheckout = (d.localidade || '').trim();
+            if (d.coords && typeof d.coords.lat === 'number') {
+                coordsCheckout = { lat: d.coords.lat, lng: d.coords.lng };
+                mostrarStatusLocalizacao('📍 Usando a localização salva neste endereço.', '#6b7280');
+            }
+        } else {
+            enderecoCheckout = '';
+        }
     } catch (e) { enderecoCheckout = ''; }
     input.value = enderecoCheckout;
+
+    // se o cliente digitar outro endereço, a localização antiga deixa de valer
+    if (!input._listenerCoords) {
+        input.addEventListener('input', () => {
+            coordsCheckout = null;
+            mostrarStatusLocalizacao('Vamos localizar pelo endereço digitado. Para mais precisão, use "Usar minha localização atual".', '#6b7280');
+        });
+        input._listenerCoords = true;
+    }
 };
 
 window.irParaPagamento = async function() {
@@ -1821,6 +1903,20 @@ window.irParaPagamento = async function() {
         return;
     }
 
+    // sem GPS confirmado: tenta achar o endereço digitado no mapa
+    if (!coordsCheckout) {
+        mostrarStatusLocalizacao('Localizando o endereço no mapa...', '#6b7280');
+        const achado = await geocodificar(endereco);
+        if (achado) {
+            coordsCheckout = { lat: achado[0], lng: achado[1] };
+            mostrarStatusLocalizacao('✅ Endereço localizado no mapa.', '#10b981');
+        } else {
+            mostrarStatusLocalizacao('Não conseguimos localizar esse endereço no mapa.', '#dc2626');
+            const seguir = confirm('Não conseguimos localizar esse endereço no mapa, então o acompanhamento da entrega pode não mostrar seu ponto.\n\nToque em Cancelar e use "Usar minha localização atual" para mais precisão, ou em OK para continuar assim mesmo.');
+            if (!seguir) return;
+        }
+    }
+
     try {
         // salva já no perfil, assim o pedido e a home usam o mesmo endereço
         await setDoc(doc(db, 'clientes', user.uid), {
@@ -1828,6 +1924,7 @@ window.irParaPagamento = async function() {
             nome: user.displayName || '',
             email: user.email || '',
             localidade: endereco,
+            coords: coordsCheckout ? { lat: coordsCheckout.lat, lng: coordsCheckout.lng } : null,
             atualizadoEm: serverTimestamp()
         }, { merge: true });
         enderecoCheckout = endereco;
@@ -1914,6 +2011,7 @@ window.confirmarPedidoCarrinho = async function() {
             clienteEmail: user.email || '',
             clienteLocalidade,
             clienteTelefone,
+            clienteCoords: coordsCheckout ? { lat: coordsCheckout.lat, lng: coordsCheckout.lng } : null,
             empresaId,
             empresaNome,
             itens,
@@ -2443,8 +2541,29 @@ window.iniciarEntrega = async function(pedidoId) {
     if (!navigator.geolocation) { toast('Este aparelho não suporta GPS.', true); return; }
     if (watchIdEntrega !== null) { toast('Já existe uma entrega em andamento neste aparelho.', true); return; }
 
+    // 1) pede a permissão e pega a primeira posição ANTES de marcar o pedido como "em rota"
+    let primeira;
     try {
-        await updateDoc(doc(db, 'pedidos', pedidoId), { emRota: true, saiuEm: serverTimestamp() });
+        toast('Permita o acesso à localização para iniciar a entrega.');
+        primeira = await obterPosicaoAtual();
+    } catch (err) {
+        console.error(err);
+        toast(geoErroMsg(err), true);
+        return;
+    }
+
+    // 2) já grava a primeira posição, assim a moto aparece no mapa do cliente na hora
+    try {
+        await updateDoc(doc(db, 'pedidos', pedidoId), {
+            emRota: true,
+            saiuEm: serverTimestamp(),
+            localizacaoEntregador: {
+                lat: primeira.coords.latitude,
+                lng: primeira.coords.longitude,
+                precisao: primeira.coords.accuracy,
+                atualizadoEm: Date.now()
+            }
+        });
     } catch (err) {
         console.error(err);
         toast('Erro ao iniciar entrega: ' + err.message, true);
@@ -2470,7 +2589,7 @@ window.iniciarEntrega = async function(pedidoId) {
         } catch (e) { console.error('Erro ao enviar localização:', e); }
     }, async (err) => {
         console.error(err);
-        toast('Não foi possível obter o GPS: ' + err.message, true);
+        toast(geoErroMsg(err), true);
         pararEnvioLocalizacao();
         try { await updateDoc(doc(db, 'pedidos', pedidoId), { emRota: false }); } catch (e) {}
     }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 });
@@ -2496,6 +2615,8 @@ let marcadorEntregador = null;
 let marcadorDestino = null;
 let destinoRastreio = null;
 let primeiroAjusteMapa = true;
+let centralizouDestino = false;
+let buscandoDestino = false;
 
 function distanciaKm(a, b) {
     const R = 6371, rad = x => x * Math.PI / 180;
@@ -2516,6 +2637,8 @@ async function geocodificar(endereco) {
 window.abrirRastreamento = function(pedidoId) {
     mudarTela('tela-21');
     primeiroAjusteMapa = true;
+    centralizouDestino = false;
+    buscandoDestino = false;
     destinoRastreio = null;
     if (unsubscribeRastreio) { unsubscribeRastreio(); unsubscribeRastreio = null; }
     if (marcadorEntregador && mapaRastreio) { mapaRastreio.removeLayer(marcadorEntregador); marcadorEntregador = null; }
@@ -2535,6 +2658,7 @@ window.abrirRastreamento = function(pedidoId) {
             }).addTo(mapaRastreio);
         }
         mapaRastreio.invalidateSize();
+        setTimeout(() => { if (mapaRastreio) mapaRastreio.invalidateSize(); }, 400);
 
         const statusEl = document.getElementById('rastreio-status');
         statusEl.textContent = 'Carregando...';
@@ -2543,9 +2667,15 @@ window.abrirRastreamento = function(pedidoId) {
             if (!snap.exists()) { statusEl.textContent = 'Pedido não encontrado.'; return; }
             const p = snap.data();
 
-            // destino (endereço do cliente), buscado uma vez
-            if (!destinoRastreio && p.clienteLocalidade) {
-                destinoRastreio = await geocodificar(p.clienteLocalidade);
+            // destino: usa as coordenadas salvas no pedido; se não tiver, busca pelo texto do endereço
+            if (!destinoRastreio && !buscandoDestino) {
+                if (p.clienteCoords && typeof p.clienteCoords.lat === 'number') {
+                    destinoRastreio = [p.clienteCoords.lat, p.clienteCoords.lng];
+                } else if (p.clienteLocalidade) {
+                    buscandoDestino = true;
+                    destinoRastreio = await geocodificar(p.clienteLocalidade);
+                    buscandoDestino = false;
+                }
                 if (destinoRastreio) {
                     if (marcadorDestino) mapaRastreio.removeLayer(marcadorDestino);
                     marcadorDestino = L.marker(destinoRastreio, {
@@ -2554,9 +2684,20 @@ window.abrirRastreamento = function(pedidoId) {
                 }
             }
 
+            // o mapa já abre mostrando o endereço de entrega, mesmo antes do entregador sair
+            if (destinoRastreio && !centralizouDestino) {
+                centralizouDestino = true;
+                mapaRastreio.setView(destinoRastreio, 15);
+            }
+
             if (p.status === 'Concluído') { statusEl.textContent = '✅ Pedido entregue!'; return; }
             if (p.status === 'Recusado') { statusEl.textContent = 'Pedido recusado pela loja.'; return; }
-            if (!p.emRota) { statusEl.textContent = 'Seu pedido está sendo preparado. O mapa aparece quando o entregador sair.'; return; }
+            if (!p.emRota) {
+                statusEl.textContent = destinoRastreio
+                    ? '👨‍🍳 Seu pedido está sendo preparado. O entregador aparece no mapa quando sair.'
+                    : '👨‍🍳 Seu pedido está sendo preparado. ⚠️ Não localizamos seu endereço no mapa.';
+                return;
+            }
 
             const loc = p.localizacaoEntregador;
             if (!loc) { statusEl.textContent = '🛵 Entregador saiu. Aguardando localização...'; return; }
@@ -2579,7 +2720,8 @@ window.abrirRastreamento = function(pedidoId) {
             let texto = '🛵 Entregador a caminho';
             if (destinoRastreio) {
                 const km = distanciaKm(pos, destinoRastreio);
-                texto += km < 0.1 ? ' • chegando!' : ` • a ${km.toFixed(1).replace('.', ',')} km de você`;
+                const minutos = Math.max(1, Math.round(km / 20 * 60));   // estimativa a ~20 km/h
+                texto += km < 0.1 ? ' • chegando!' : ` • a ${km.toFixed(1).replace('.', ',')} km de você (~${minutos} min)`;
             }
             statusEl.textContent = texto;
         }, (err) => {
