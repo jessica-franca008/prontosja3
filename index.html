@@ -2059,7 +2059,7 @@ window.carregarPedidosCliente = function() {
                     <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;gap:8px;flex-wrap:wrap;">
                         <p class="pedido-data" style="color:#e50615;font-weight:600;margin:0;">${precoFormatado}</p>
                         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                            ${(p.emRota && p.status === 'Aceito') ? `
+                            ${(p.status === 'Aceito') ? `
                             <button style="display:flex;align-items:center;gap:4px;background:#4338ca;color:#fff;border:none;padding:6px 12px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;"
                                 onclick="abrirRastreamento('${p.id}')">
                                 <span class="material-symbols-outlined" style="font-size:15px;">two_wheeler</span>
