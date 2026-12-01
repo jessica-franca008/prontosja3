@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
     <title>ProntosJá - Cardápio</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -732,9 +733,20 @@
                 </nav>
             </section>
 
+            <!-- TELA 21: ACOMPANHAR ENTREGA (cliente) -->
+            <section id="tela-21" class="tela">
+                <div class="tela-cabecalho">
+                    <button onclick="fecharRastreamento()" class="btn-voltar"><span class="material-symbols-outlined">arrow_back</span></button>
+                    <h1>Acompanhar entrega</h1>
+                </div>
+                <div id="rastreio-status" class="rastreio-status">Carregando...</div>
+                <div id="mapa-rastreio" class="rastreio-mapa"></div>
+            </section>
+
         </div>
     </div>
 
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="script.js"></script>
     <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
@@ -1072,18 +1084,20 @@ window.loginComEmailSenha = async function() {
 };
 
 window.sairDaConta = function() {
+    pararEnvioLocalizacao();
+
     [unsubscribePedidosCliente, unsubscribePedidosEmpresa, unsubscribePreparoEmpresa,
      unsubscribeConcluidosEmpresa, unsubscribeRecusadosEmpresa, unsubscribeChat,
      unsubscribeConversasEmpresa, unsubscribeProdutosEmpresa, unsubscribeProdutosCliente,
      unsubscribeEmpresas, unsubscribeNotificacoes, unsubscribeStatusLoja,
-     unsubscribeDetalhePedido].forEach(fn => {
+     unsubscribeDetalhePedido, unsubscribeRastreio].forEach(fn => {
         if (typeof fn === 'function') fn();
     });
     unsubscribePedidosCliente = unsubscribePedidosEmpresa = unsubscribePreparoEmpresa =
         unsubscribeConcluidosEmpresa = unsubscribeRecusadosEmpresa = unsubscribeChat =
         unsubscribeConversasEmpresa = unsubscribeProdutosEmpresa = unsubscribeProdutosCliente =
         unsubscribeEmpresas = unsubscribeNotificacoes = unsubscribeStatusLoja =
-        unsubscribeDetalhePedido = null;
+        unsubscribeDetalhePedido = unsubscribeRastreio = null;
 
     auth.signOut().then(() => {
         tipoUsuario = null;
@@ -1908,6 +1922,7 @@ window.confirmarPedidoCarrinho = async function() {
                 status: forma === 'Pix' ? 'Aguardando' : 'Na entrega'  // 'Aguardando' | 'Aprovado' | 'Na entrega'
             },
             status: 'Pendente',
+            emRota: false,
             criadoEm: serverTimestamp()
         });
 
@@ -2029,13 +2044,21 @@ window.carregarPedidosCliente = function() {
                         </span>
                     </div>
                     <p class="pedido-descricao">${itensParaTexto(p)}</p>
-                    <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;gap:8px;flex-wrap:wrap;">
                         <p class="pedido-data" style="color:#e50615;font-weight:600;margin:0;">${precoFormatado}</p>
-                        <button style="display:flex;align-items:center;gap:4px;background:#f0f0f0;color:#333;border:none;padding:6px 12px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;"
-                            onclick="abrirChatComEmpresa('${p.empresaId}', '${(p.empresaNome || 'Empresa').replace(/'/g,"\\'")}')">
-                            <span class="material-symbols-outlined" style="font-size:15px;">chat</span>
-                            Falar com a loja
-                        </button>
+                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                            ${(p.emRota && p.status === 'Aceito') ? `
+                            <button style="display:flex;align-items:center;gap:4px;background:#4338ca;color:#fff;border:none;padding:6px 12px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;"
+                                onclick="abrirRastreamento('${p.id}')">
+                                <span class="material-symbols-outlined" style="font-size:15px;">two_wheeler</span>
+                                Acompanhar
+                            </button>` : ''}
+                            <button style="display:flex;align-items:center;gap:4px;background:#f0f0f0;color:#333;border:none;padding:6px 12px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;"
+                                onclick="abrirChatComEmpresa('${p.empresaId}', '${(p.empresaNome || 'Empresa').replace(/'/g,"\\'")}')">
+                                <span class="material-symbols-outlined" style="font-size:15px;">chat</span>
+                                Falar com a loja
+                            </button>
+                        </div>
                     </div>
                 </div>
             `;
@@ -2110,6 +2133,10 @@ function renderizarPedidosEmpresa() {
             `;
         } else if (filtroPedidosEmpresa === 'Aceito') {
             botoesAcao = `
+                ${p.emRota
+                    ? `<div style="flex:1;padding:10px;background:#e0e7ff;color:#4338ca;border-radius:10px;font-weight:600;font-size:13px;text-align:center;">🛵 Em rota</div>`
+                    : `<button style="flex:1;padding:10px;background:#4338ca;color:#fff;border:none;border-radius:10px;font-weight:600;cursor:pointer;font-size:14px;"
+                        onclick="iniciarEntrega('${p.id}')">🛵 Iniciar entrega</button>`}
                 <button style="flex:1;padding:10px;background:#10b981;color:#fff;border:none;border-radius:10px;font-weight:600;cursor:pointer;font-size:14px;"
                     onclick="responderPedido('${p.id}', 'Concluído')">✓ Marcar como Entregue</button>
                 <button style="padding:10px 12px;background:#f0f0f0;color:#333;border:none;border-radius:10px;font-weight:600;cursor:pointer;font-size:14px;display:flex;align-items:center;"
@@ -2211,7 +2238,9 @@ window.carregarPedidosEmpresa = function() {
 window.responderPedido = async function(pedidoId, novoStatus) {
     try {
         const pedidoSnap = await getDoc(doc(db, "pedidos", pedidoId));
-        await updateDoc(doc(db, "pedidos", pedidoId), { status: novoStatus });
+        const extra = (novoStatus === 'Concluído' || novoStatus === 'Recusado') ? { emRota: false } : {};
+        await updateDoc(doc(db, "pedidos", pedidoId), { status: novoStatus, ...extra });
+        if (pedidoEmRotaId === pedidoId) pararEnvioLocalizacao();
 
         if (pedidoSnap.exists()) {
             const p = pedidoSnap.data();
@@ -2312,6 +2341,9 @@ function renderizarDetalhePedido() {
         acoes += `<button class="det-btn primario" onclick="detalheAcao('aceitar')">Aceitar pedido</button>
                   <button class="det-btn cinza" onclick="detalheAcao('recusar')">Recusar</button>`;
     } else if (p.status === 'Aceito') {
+        if (!p.emRota) {
+            acoes += `<button class="det-btn primario" onclick="detalheAcao('iniciarEntrega')">🛵 Iniciar entrega</button>`;
+        }
         acoes += `<button class="det-btn primario" onclick="detalheAcao('entregue')">Marcar como entregue</button>`;
     }
     if (pg.forma === 'Pix' && pg.status !== 'Aprovado' && p.status !== 'Recusado') {
@@ -2340,7 +2372,7 @@ function renderizarDetalhePedido() {
             </div>
             <div class="det-bloco">
                 <span class="det-rotulo">Status do pedido</span>
-                <span class="det-badge ${corStatus}">${esc(txtStatus)}</span>
+                <span class="det-badge ${corStatus}">${esc(txtStatus)}${p.emRota ? ' • 🛵 em rota' : ''}</span>
             </div>
             <div class="det-bloco">
                 <span class="det-rotulo">Endereço de entrega</span>
@@ -2359,6 +2391,7 @@ window.detalheAcao = async function(acao) {
         if (acao === 'aceitar') await responderPedido(p.id, 'Aceito');
         else if (acao === 'recusar') await responderPedido(p.id, 'Recusado');
         else if (acao === 'entregue') await responderPedido(p.id, 'Concluído');
+        else if (acao === 'iniciarEntrega') await iniciarEntrega(p.id);
         else if (acao === 'chat') await abrirChatComCliente(p.clienteId, p.clienteNome || 'Cliente');
         else if (acao === 'pagamento') {
             await updateDoc(doc(db, 'pedidos', p.id), { 'pagamento.status': 'Aprovado' });
@@ -2374,6 +2407,179 @@ window.detalheAcao = async function(acao) {
         console.error(err);
         toast('Erro: ' + err.message, true);
     }
+};
+
+// ==========================================
+// RASTREAMENTO DO ENTREGADOR EM TEMPO REAL
+// ==========================================
+
+// ---- LADO DA EMPRESA / ENTREGADOR: envia a posição (GPS do aparelho) ----
+let watchIdEntrega = null;
+let pedidoEmRotaId = null;
+let ultimoEnvioLoc = 0;
+let unsubscribeRastreio = null;
+
+function pararEnvioLocalizacao() {
+    if (watchIdEntrega !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdEntrega);
+    }
+    watchIdEntrega = null;
+    pedidoEmRotaId = null;
+}
+
+window.iniciarEntrega = async function(pedidoId) {
+    if (!navigator.geolocation) { toast('Este aparelho não suporta GPS.', true); return; }
+    if (watchIdEntrega !== null) { toast('Já existe uma entrega em andamento neste aparelho.', true); return; }
+
+    try {
+        await updateDoc(doc(db, 'pedidos', pedidoId), { emRota: true, saiuEm: serverTimestamp() });
+    } catch (err) {
+        console.error(err);
+        toast('Erro ao iniciar entrega: ' + err.message, true);
+        return;
+    }
+
+    pedidoEmRotaId = pedidoId;
+    ultimoEnvioLoc = 0;
+
+    watchIdEntrega = navigator.geolocation.watchPosition(async (pos) => {
+        const agora = Date.now();
+        if (agora - ultimoEnvioLoc < 5000) return;   // no máx. 1 envio a cada 5 s
+        ultimoEnvioLoc = agora;
+        try {
+            await updateDoc(doc(db, 'pedidos', pedidoId), {
+                localizacaoEntregador: {
+                    lat: pos.coords.latitude,
+                    lng: pos.coords.longitude,
+                    precisao: pos.coords.accuracy,
+                    atualizadoEm: agora
+                }
+            });
+        } catch (e) { console.error('Erro ao enviar localização:', e); }
+    }, async (err) => {
+        console.error(err);
+        toast('Não foi possível obter o GPS: ' + err.message, true);
+        pararEnvioLocalizacao();
+        try { await updateDoc(doc(db, 'pedidos', pedidoId), { emRota: false }); } catch (e) {}
+    }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 });
+
+    try {
+        const snap = await getDoc(doc(db, 'pedidos', pedidoId));
+        if (snap.exists()) {
+            const p = snap.data();
+            criarNotificacao(p.clienteId, {
+                tipo: 'pedido_status',
+                titulo: 'Seu pedido saiu para entrega!',
+                corpo: `${p.empresaNome || 'A loja'} está a caminho. Acompanhe pelo mapa em Meus Pedidos.`,
+                pedidoId
+            });
+        }
+    } catch (e) {}
+    toast('🛵 Entrega iniciada. Mantenha esta tela aberta.');
+};
+
+// ---- LADO DO CLIENTE: vê o mapa ----
+let mapaRastreio = null;
+let marcadorEntregador = null;
+let marcadorDestino = null;
+let destinoRastreio = null;
+let primeiroAjusteMapa = true;
+
+function distanciaKm(a, b) {
+    const R = 6371, rad = x => x * Math.PI / 180;
+    const dLat = rad(b[0] - a[0]), dLng = rad(b[1] - a[1]);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+async function geocodificar(endereco) {
+    try {
+        const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(endereco));
+        const j = await r.json();
+        if (j && j[0]) return [parseFloat(j[0].lat), parseFloat(j[0].lon)];
+    } catch (e) { console.error(e); }
+    return null;
+}
+
+window.abrirRastreamento = function(pedidoId) {
+    mudarTela('tela-21');
+    primeiroAjusteMapa = true;
+    destinoRastreio = null;
+    if (unsubscribeRastreio) { unsubscribeRastreio(); unsubscribeRastreio = null; }
+    if (marcadorEntregador && mapaRastreio) { mapaRastreio.removeLayer(marcadorEntregador); marcadorEntregador = null; }
+    if (marcadorDestino && mapaRastreio) { mapaRastreio.removeLayer(marcadorDestino); marcadorDestino = null; }
+
+    setTimeout(() => {
+        const el = document.getElementById('mapa-rastreio');
+        if (!el) return;
+        if (typeof L === 'undefined') {
+            document.getElementById('rastreio-status').textContent = 'Não foi possível carregar o mapa. Verifique sua conexão.';
+            return;
+        }
+        if (!mapaRastreio) {
+            mapaRastreio = L.map(el).setView([-14.2, -51.9], 4);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 19, attribution: '© OpenStreetMap'
+            }).addTo(mapaRastreio);
+        }
+        mapaRastreio.invalidateSize();
+
+        const statusEl = document.getElementById('rastreio-status');
+        statusEl.textContent = 'Carregando...';
+
+        unsubscribeRastreio = onSnapshot(doc(db, 'pedidos', pedidoId), async (snap) => {
+            if (!snap.exists()) { statusEl.textContent = 'Pedido não encontrado.'; return; }
+            const p = snap.data();
+
+            // destino (endereço do cliente), buscado uma vez
+            if (!destinoRastreio && p.clienteLocalidade) {
+                destinoRastreio = await geocodificar(p.clienteLocalidade);
+                if (destinoRastreio) {
+                    if (marcadorDestino) mapaRastreio.removeLayer(marcadorDestino);
+                    marcadorDestino = L.marker(destinoRastreio, {
+                        icon: L.divIcon({ html: '<div style="font-size:28px;">📍</div>', className: '', iconSize: [28, 28], iconAnchor: [14, 28] })
+                    }).addTo(mapaRastreio);
+                }
+            }
+
+            if (p.status === 'Concluído') { statusEl.textContent = '✅ Pedido entregue!'; return; }
+            if (p.status === 'Recusado') { statusEl.textContent = 'Pedido recusado pela loja.'; return; }
+            if (!p.emRota) { statusEl.textContent = 'Seu pedido está sendo preparado. O mapa aparece quando o entregador sair.'; return; }
+
+            const loc = p.localizacaoEntregador;
+            if (!loc) { statusEl.textContent = '🛵 Entregador saiu. Aguardando localização...'; return; }
+
+            const pos = [loc.lat, loc.lng];
+            if (!marcadorEntregador) {
+                marcadorEntregador = L.marker(pos, {
+                    icon: L.divIcon({ html: '<div style="font-size:30px;">🛵</div>', className: '', iconSize: [30, 30], iconAnchor: [15, 15] })
+                }).addTo(mapaRastreio);
+            } else {
+                marcadorEntregador.setLatLng(pos);
+            }
+
+            if (primeiroAjusteMapa) {
+                primeiroAjusteMapa = false;
+                if (destinoRastreio) mapaRastreio.fitBounds([pos, destinoRastreio], { padding: [40, 40] });
+                else mapaRastreio.setView(pos, 16);
+            }
+
+            let texto = '🛵 Entregador a caminho';
+            if (destinoRastreio) {
+                const km = distanciaKm(pos, destinoRastreio);
+                texto += km < 0.1 ? ' • chegando!' : ` • a ${km.toFixed(1).replace('.', ',')} km de você`;
+            }
+            statusEl.textContent = texto;
+        }, (err) => {
+            console.error(err);
+            statusEl.textContent = mensagemErro(err);
+        });
+    }, 150);
+};
+
+window.fecharRastreamento = function() {
+    if (unsubscribeRastreio) { unsubscribeRastreio(); unsubscribeRastreio = null; }
+    mudarTela('tela-7');
 };
 
 // ==========================================
