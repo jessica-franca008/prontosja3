@@ -1846,6 +1846,8 @@ let formaPagamento = 'Pix';
 window.prepararPagamento = function() {
     const el = document.getElementById('pagamentoTotal');
     if (el) el.textContent = formatarPreco(totalCarrinho());
+    // sempre começa em Pix e deixa a variável igual ao que aparece marcado na tela
+    window.selecionarPagamento('Pix');
 };
 
 window.selecionarPagamento = function(forma) {
@@ -1933,19 +1935,28 @@ window.confirmarPedidoCarrinho = async function() {
             pedidoId: pedidoRef.id
         });
 
-        // ---- monta a mensagem do Pix antes de limpar a sacola ----
-        let mensagemPix = '';
-        if (forma === 'Pix') {
-            const numero = pedidoRef.id.slice(0, 6).toUpperCase();
-            const linhasItens = itens.map(i => `• ${i.quantidade}x ${i.nome}`).join('\n');
-            mensagemPix =
+        // ---- monta a mensagem do pedido (qualquer forma de pagamento) antes de limpar a sacola ----
+        const numero = pedidoRef.id.slice(0, 6).toUpperCase();
+        const linhasItens = itens.map(i => `• ${i.quantidade}x ${i.nome}`).join('\n');
+        const agora = new Date();
+        const dataHora = agora.toLocaleDateString('pt-BR') + ' às ' +
+            agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+        const textoForma = {
+            'Pix': 'Pix',
+            'Cartão': 'Cartão de crédito ou débito (na entrega)',
+            'Dinheiro': 'Dinheiro (na entrega)'
+        }[forma] || forma;
+
+        let mensagemPedido =
 `🧾 NOVO PEDIDO #${numero}
+🕒 ${dataHora}
 ${linhasItens}
 
 💰 Total: ${formatarPreco(total)}
 📍 Entrega: ${clienteLocalidade}
-💳 Pagamento: Pix
+💳 Pagamento: ${textoForma}
 `;
+        if (forma === 'Pix') {
             if (empresa.chavePix && empresa.chavePix.trim()) {
                 const copiaECola = gerarPixCopiaECola({
                     chave: empresa.chavePix,
@@ -1954,7 +1965,7 @@ ${linhasItens}
                     valor: total,
                     txid: pedidoRef.id
                 });
-                mensagemPix +=
+                mensagemPedido +=
 `
 Para pagar, use o Pix abaixo:
 🔑 Chave Pix: ${empresa.chavePix.trim()}
@@ -1964,20 +1975,21 @@ ${copiaECola}
 
 Depois de pagar, envie o comprovante aqui no chat. 🙏`;
             } else {
-                mensagemPix += `\n⚠️ A loja ainda não cadastrou a chave Pix. Aguarde a loja enviar os dados para pagamento e depois mande o comprovante aqui.`;
+                mensagemPedido += `\n⚠️ A loja ainda não cadastrou a chave Pix. Aguarde a loja enviar os dados para pagamento e depois mande o comprovante aqui.`;
             }
+        } else if (forma === 'Cartão') {
+            mensagemPedido += `\nO pagamento será feito com cartão na entrega. Se precisar, combine os detalhes por aqui. 🙏`;
+        } else if (forma === 'Dinheiro') {
+            mensagemPedido += `\nO pagamento será em dinheiro na entrega. Se precisar de troco, avise por aqui informando para quanto. 🙏`;
         }
 
         limparCarrinho();
 
-        if (forma === 'Pix') {
-            toast('✅ Pedido enviado! Pague via Pix e envie o comprovante.');
-            await abrirChatComEmpresa(empresaId, empresaNome);   // abre o chat com a loja
-            await window.enviarMensagem(mensagemPix);            // mensagem automática
-        } else {
-            toast('✅ Pedido enviado! Aguarde a confirmação da loja.');
-            mudarTela('tela-7');
-        }
+        toast(forma === 'Pix'
+            ? '✅ Pedido enviado! Pague via Pix e envie o comprovante.'
+            : '✅ Pedido enviado! Aguarde a confirmação da loja.');
+        await abrirChatComEmpresa(empresaId, empresaNome);   // abre o chat com a loja
+        await window.enviarMensagem(mensagemPedido);         // mensagem automática com a forma escolhida
     } catch (err) {
         console.error(err);
         toast('Erro ao fazer pedido: ' + err.message, true);
