@@ -53,6 +53,40 @@
             font-family: inherit;
         }
         .btn-salvar-perfil:active { opacity: 0.85; }
+
+        /* ── Modal: confirmar localização do cliente ── */
+        .modal-loc {
+            position: absolute; inset: 0; z-index: 2000;
+            background: rgba(0,0,0,0.55);
+            display: none; align-items: center; justify-content: center;
+            padding: 20px;
+        }
+        .modal-loc-card {
+            background: #fff; border-radius: 18px; padding: 22px 18px;
+            width: 100%; max-width: 340px; max-height: 100%; overflow-y: auto;
+            display: flex; flex-direction: column; gap: 10px; text-align: center;
+        }
+        .modal-loc-ico {
+            width: 52px; height: 52px; border-radius: 50%; margin: 0 auto;
+            background: rgba(229,6,21,0.1); color: var(--primary, #e50615);
+            display: flex; align-items: center; justify-content: center;
+        }
+        .modal-loc-card h2 { font-size: 17px; font-weight: 800; color: var(--text-main, #111); }
+        .modal-loc-card p { font-size: 13px; color: #6b7280; line-height: 1.4; }
+        .modal-loc-btn {
+            width: 100%; height: 44px; border-radius: 12px; border: 1.5px solid var(--primary, #e50615);
+            background: #fff; color: var(--primary, #e50615);
+            font-size: 14px; font-weight: 700; font-family: inherit; cursor: pointer;
+        }
+        .modal-loc-btn.principal { background: var(--primary, #e50615); color: #fff; }
+        .modal-loc-ou { font-size: 11px; color: #9ca3af; text-transform: uppercase; font-weight: 600; }
+        #modal-loc-input {
+            width: 100%; height: 44px; padding: 0 12px; border: 1px solid #e0e0e0;
+            border-radius: 12px; font-size: 14px; font-family: inherit; outline: none;
+        }
+        #modal-loc-input:focus { border-color: var(--primary, #e50615); }
+        #modal-loc-status { font-size: 12px; min-height: 16px; line-height: 1.3; }
+        .modal-loc-link { background: none; border: none; color: #888; font-size: 13px; cursor: pointer; font-family: inherit; padding: 4px; }
     </style>
 </head>
 <body>
@@ -287,7 +321,7 @@
             <!-- TELA 5: HOME CLIENTE -->
             <section id="tela-5" class="tela">
                 <div class="home-cabecalho">
-                    <div class="home-local">
+                    <div class="home-local" onclick="abrirModalLocalizacao(false)">
                         <span class="material-symbols-outlined">location_on</span>
                         <div>
                             <span class="local-texto">Entregar em</span>
@@ -381,6 +415,9 @@
                         <div class="detalhe-conteudo">
                             <span class="detalhe-rotulo">Localidade</span>
                             <input id="perfilLocalidade" class="detalhe-input" type="text" placeholder="Sua cidade ou endereço">
+                            <button type="button" onclick="abrirModalLocalizacao(false)" style="margin-top:6px;background:none;border:none;color:var(--primary,#e50615);font-size:12px;font-weight:600;cursor:pointer;padding:0;font-family:inherit;display:flex;align-items:center;gap:4px;">
+                                <span class="material-symbols-outlined" style="font-size:15px;">my_location</span>Atualizar minha localização
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -748,6 +785,21 @@
                 <div id="mapa-rastreio" class="rastreio-mapa"></div>
             </section>
 
+            <!-- MODAL: CONFIRMAR LOCALIZAÇÃO DO CLIENTE -->
+            <div id="modal-localizacao" class="modal-loc">
+                <div class="modal-loc-card">
+                    <div class="modal-loc-ico"><span class="material-symbols-outlined">my_location</span></div>
+                    <h2>Confirme sua localização</h2>
+                    <p>Precisamos do seu endereço exato para calcular a entrega e mostrar o entregador no mapa.</p>
+                    <button class="modal-loc-btn principal" onclick="modalUsarGps()">📍 Usar minha localização atual</button>
+                    <div class="modal-loc-ou">ou digite seu endereço</div>
+                    <input id="modal-loc-input" type="text" placeholder="Rua, número, bairro, cidade">
+                    <small id="modal-loc-status"></small>
+                    <button class="modal-loc-btn" onclick="modalConfirmarEndereco()">Confirmar endereço</button>
+                    <button id="modal-loc-pular" class="modal-loc-link" onclick="fecharModalLocalizacao()">Agora não</button>
+                </div>
+            </div>
+
         </div>
     </div>
 
@@ -877,6 +929,7 @@ window.loginComGoogle = async function() {
             mudarTela('tela-10');
         } else {
             mudarTela('tela-5');
+            verificarLocalizacaoCliente(user);
             setTimeout(async () => {
                 try {
                     const snap = await getDoc(doc(db, "clientes", user.uid));
@@ -982,6 +1035,7 @@ window.cadastrarCliente = async function() {
         toast('✅ Conta criada com sucesso!');
         mudarTela('tela-5');
         atualizarLocalidadeHome(localidade);
+        verificarLocalizacaoCliente(cred.user);
     } catch (err) {
         console.error(err);
         mostrarErroForm('cadClienteErro', traduzirErroAuth(err));
@@ -1073,6 +1127,7 @@ window.loginComEmailSenha = async function() {
             mudarTela('tela-10');
         } else {
             mudarTela('tela-5');
+            verificarLocalizacaoCliente(user);
             setTimeout(async () => {
                 try {
                     const snap = await getDoc(doc(db, "clientes", user.uid));
@@ -1105,6 +1160,7 @@ window.sairDaConta = function() {
         unsubscribeDetalhePedido = unsubscribeRastreio = null;
 
     auth.signOut().then(() => {
+        locChecadaUid = null;
         tipoUsuario = null;
         fotoPerfilBase64 = null;
         limparCarrinho();
@@ -1120,6 +1176,7 @@ window.sairDaConta = function() {
 // ==========================================
 
 let fotoPerfilBase64 = null;
+let perfilLocalidadeOriginal = '';
 
 function atualizarLocalidadeHome(localidade) {
     const enderecoEl = document.getElementById('home-local-endereco');
@@ -1154,6 +1211,7 @@ window.carregarPerfilCliente = async function() {
             if (tel && dados.telefone) tel.value = dados.telefone;
             const loc = document.getElementById('perfilLocalidade');
             if (loc && dados.localidade) loc.value = dados.localidade;
+            perfilLocalidadeOriginal = (dados.localidade || '').trim();
             atualizarLocalidadeHome(dados.localidade || '');
         }
     } catch(e) {
@@ -1197,8 +1255,20 @@ window.salvarPerfil = async function() {
         dados.foto = fotoPerfilBase64;
     }
 
+    // se o endereço mudou, a localização antiga deixa de valer: localiza o novo pelo texto
+    if (localidade !== perfilLocalidadeOriginal) {
+        if (localidade) {
+            const achado = await geocodificar(localidade);
+            dados.coords = achado ? { lat: achado[0], lng: achado[1] } : null;
+            if (!achado) toast('Não localizamos esse endereço no mapa. Use "Atualizar minha localização" para mais precisão.', true);
+        } else {
+            dados.coords = null;
+        }
+    }
+
     try {
         await setDoc(doc(db, "clientes", user.uid), dados, { merge: true });
+        perfilLocalidadeOriginal = localidade;
         atualizarLocalidadeHome(localidade);
         toast('✅ Perfil salvo com sucesso!');
     } catch(e) {
@@ -1798,6 +1868,132 @@ function gerarPixCopiaECola({ chave, nome, cidade, valor, txid }) {
 // TELA 18: FINALIZAR PEDIDO / TELA 19: FORMA DE PAGAMENTO
 // (CORRIGIDO: endereço digitado na própria tela e salvo no clique)
 // ==========================================
+
+// ==========================================
+// LOCALIZAÇÃO DO CLIENTE (pedida no login e atualizável depois)
+// ==========================================
+let locChecadaUid = null;
+let modalCoords = null;
+
+async function verificarLocalizacaoCliente(user) {
+    if (!user || locChecadaUid === user.uid) return;
+    locChecadaUid = user.uid;
+    try {
+        const snap = await getDoc(doc(db, 'clientes', user.uid));
+        const d = snap.exists() ? snap.data() : {};
+        const temCoords = d.coords && typeof d.coords.lat === 'number';
+        if (!temCoords) setTimeout(() => window.abrirModalLocalizacao(true), 600);
+    } catch (e) { console.error(e); }
+}
+
+function statusModalLoc(msg, cor) {
+    const el = document.getElementById('modal-loc-status');
+    if (!el) return;
+    el.textContent = msg || '';
+    el.style.color = cor || '#6b7280';
+}
+
+window.abrirModalLocalizacao = async function(permitirPular) {
+    const modal = document.getElementById('modal-localizacao');
+    const input = document.getElementById('modal-loc-input');
+    const pular = document.getElementById('modal-loc-pular');
+    if (!modal || !input) return;
+
+    modalCoords = null;
+    statusModalLoc('');
+    if (pular) pular.style.display = permitirPular === false ? 'none' : 'block';
+    modal.style.display = 'flex';
+
+    // se digitar outro endereço, a localização do GPS deixa de valer
+    if (!input._listenerModal) {
+        input.addEventListener('input', () => {
+            modalCoords = null;
+            statusModalLoc('Vamos localizar pelo endereço digitado.');
+        });
+        input._listenerModal = true;
+    }
+
+    const user = auth.currentUser;
+    input.value = '';
+    if (user) {
+        try {
+            const snap = await getDoc(doc(db, 'clientes', user.uid));
+            if (snap.exists()) {
+                const d = snap.data();
+                input.value = d.localidade || '';
+                if (d.coords && typeof d.coords.lat === 'number') {
+                    modalCoords = { lat: d.coords.lat, lng: d.coords.lng };
+                    statusModalLoc('📍 Localização atual salva. Você pode atualizá-la abaixo.');
+                }
+            }
+        } catch (e) { console.error(e); }
+    }
+};
+
+window.fecharModalLocalizacao = function() {
+    const modal = document.getElementById('modal-localizacao');
+    if (modal) modal.style.display = 'none';
+};
+
+window.modalUsarGps = async function() {
+    const input = document.getElementById('modal-loc-input');
+    statusModalLoc('Obtendo sua localização... permita o acesso quando o navegador pedir.');
+    try {
+        const pos = await obterPosicaoAtual();
+        const lat = pos.coords.latitude, lng = pos.coords.longitude;
+        modalCoords = { lat, lng };
+        const end = await enderecoPorCoordenadas(lat, lng);
+        if (input) input.value = end || 'Localização atual (GPS)';
+        statusModalLoc('✅ Localização obtida. Confira o endereço (principalmente o número) e toque em Confirmar.', '#10b981');
+    } catch (err) {
+        console.error(err);
+        statusModalLoc(geoErroMsg(err), '#dc2626');
+    }
+};
+
+window.modalConfirmarEndereco = async function() {
+    const user = auth.currentUser;
+    if (!user) { toast('Você precisa estar logado.', true); return; }
+
+    const input = document.getElementById('modal-loc-input');
+    const endereco = (input?.value || '').trim();
+    if (!endereco) {
+        statusModalLoc('Informe seu endereço ou use a localização atual.', '#dc2626');
+        return;
+    }
+
+    let coords = modalCoords;
+    if (!coords) {
+        statusModalLoc('Localizando seu endereço no mapa...');
+        const achado = await geocodificar(endereco);
+        if (!achado) {
+            statusModalLoc('Não encontramos esse endereço no mapa. Informe rua, número, bairro e cidade, ou use a localização atual.', '#dc2626');
+            return;
+        }
+        coords = { lat: achado[0], lng: achado[1] };
+    }
+
+    try {
+        await setDoc(doc(db, 'clientes', user.uid), {
+            uid: user.uid,
+            nome: user.displayName || '',
+            email: user.email || '',
+            localidade: endereco,
+            coords: { lat: coords.lat, lng: coords.lng },
+            atualizadoEm: serverTimestamp()
+        }, { merge: true });
+
+        atualizarLocalidadeHome(endereco);
+        const perfilLoc = document.getElementById('perfilLocalidade');
+        if (perfilLoc) perfilLoc.value = endereco;
+        perfilLocalidadeOriginal = endereco;
+        window.fecharModalLocalizacao();
+        toast('✅ Localização salva!');
+    } catch (err) {
+        console.error(err);
+        statusModalLoc('Erro ao salvar: ' + err.message, '#dc2626');
+    }
+};
 
 let enderecoCheckout = '';
 let coordsCheckout = null;   // { lat, lng } do endereço de entrega (GPS ou buscado pelo texto)
@@ -3231,6 +3427,7 @@ onAuthStateChanged(auth, (user) => {
             inicializacaoTratada = true;
             if (tipoSalvo === 'cliente') {
                 mudarTela('tela-5');
+                verificarLocalizacaoCliente(user);
                 (async () => {
                     try {
                         const snap = await getDoc(doc(db, "clientes", user.uid));
